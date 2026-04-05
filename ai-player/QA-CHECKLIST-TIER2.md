@@ -27,9 +27,13 @@ Play for ~10 minutes. Check each item.
 - [ ] Hitting a wall visibly stops / slows the car
 - [ ] Track has clear boundaries (walls, barriers, or paint)
 
-## Compared to AI Report
-- AI found these issues — can you reproduce?
-  _(see ai-player/QA-REPORT-TIER1.md for AI's FAIL items)_
+## Issues the AI flagged -- verify these:
+- **Lap telemetry**: BP_RacerGameMode was not built. lap_time_s returns 0. Speed is derived from
+  position delta (bridge fallback). Verify HUD shows non-zero speed while driving.
+  Fix: Open editor -> run Scripts/init_unreal.py via RC API -> repackage.
+- **Input injection**: Win32 PostMessage replaces pyautogui. UE5 Enhanced Input may ignore
+  WM_KEYDOWN window messages. Verify the car actually moves when W is pressed by the AI player.
+  If not: game likely needs raw input; manual play is still possible.
 - Any issues AI MISSED that you found? [fill in]
 
 ---

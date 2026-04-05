@@ -7,7 +7,9 @@ import threading
 import time
 import json
 import requests
-import pyautogui
+import win32api
+import win32gui
+import win32con
 from http.server import HTTPServer, BaseHTTPRequestHandler
 import sys
 
@@ -48,8 +50,45 @@ _last_position = {"x": 0.0, "y": 0.0, "z": 0.0}
 _last_position_time = 0.0
 _custom_gm_available = None  # None=untested, True/False
 
-# PyAutoGUI settings
-pyautogui.FAILSAFE = False
+# Win32 input helpers (written by Qwen 9B via 11092)
+def find_game_hwnd():
+    hwnd = win32gui.FindWindow(None, "KriiskoRacer")
+    if hwnd != 0:
+        return hwnd
+
+    found_hwnd = 0
+    def enum_callback(hwnd, extra):
+        nonlocal found_hwnd
+        title = win32gui.GetWindowText(hwnd)
+        if "KriiskoRacer" in title or "TP_VehicleAdv" in title:
+            found_hwnd = hwnd
+            return False
+        return True
+
+    win32gui.EnumWindows(enum_callback, None)
+    if found_hwnd != 0:
+        sys.stdout.buffer.write(("[BRIDGE] Found window: " + win32gui.GetWindowText(found_hwnd) + "\n").encode("utf-8"))
+    return found_hwnd
+
+def send_input(hwnd, w=False, s=False, mouse_dx=0):
+    if not hwnd:
+        return
+
+    VK_W = 0x57
+    VK_S = 0x53
+
+    if w:
+        win32api.PostMessage(hwnd, win32con.WM_KEYDOWN, VK_W, 0)
+        win32api.PostMessage(hwnd, win32con.WM_KEYUP, VK_W, 0)
+
+    if s:
+        win32api.PostMessage(hwnd, win32con.WM_KEYDOWN, VK_S, 0)
+        win32api.PostMessage(hwnd, win32con.WM_KEYUP, VK_S, 0)
+
+    if mouse_dx != 0:
+        win32api.PostMessage(hwnd, win32con.WM_MOUSEMOVE, 0, win32api.MAKELONG(500 + mouse_dx, 400))
+
+_game_hwnd = 0
 
 # State maintained in memory (updated by background poller)
 _game_state = {
@@ -64,9 +103,6 @@ _game_state = {
 }
 _state_lock = threading.Lock()
 
-# Input state tracking
-_pressed_keys = set()
-_input_lock = threading.Lock()
 _pawn_path = None
 
 def get_pawn_path():
@@ -223,33 +259,10 @@ def poll_state():
         time.sleep(0.2)
 
 def apply_input(data):
-    with _input_lock:
-        # Handle 'w' key
-        if data.get("w"):
-            if "w" not in _pressed_keys:
-                pyautogui.keyDown("w")
-                _pressed_keys.add("w")
-        else:
-            if "w" in _pressed_keys:
-                pyautogui.keyUp("w")
-                _pressed_keys.remove("w")
-        
-        # Handle 's' key
-        if data.get("s"):
-            if "s" not in _pressed_keys:
-                pyautogui.keyDown("s")
-                _pressed_keys.add("s")
-        else:
-            if "s" in _pressed_keys:
-                pyautogui.keyUp("s")
-                _pressed_keys.remove("s")
-        
-        # Handle mouse movement
-        mouse_dx = data.get("mouse_dx", 0)
-        if mouse_dx != 0:
-            # Clamp to -20, 20
-            mouse_dx = max(-20, min(20, mouse_dx))
-            pyautogui.moveRel(mouse_dx, 0, duration=0.02)
+    mouse_dx = data.get("mouse_dx", 0)
+    if mouse_dx != 0:
+        mouse_dx = max(-20, min(20, mouse_dx))
+    send_input(_game_hwnd, w=data.get("w", False), s=data.get("s", False), mouse_dx=mouse_dx)
 
 class BridgeHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
@@ -293,9 +306,15 @@ class BridgeHandler(BaseHTTPRequestHandler):
             self.end_headers()
 
 def main():
+    global _game_hwnd
     discover_rc_port()
-    print("[OK] Starting bridge on port " + str(BRIDGE_PORT))
-    print("[OK] RC API target: " + RC_API_BASE)
+    sys.stdout.buffer.write(("[OK] Starting bridge on port " + str(BRIDGE_PORT) + "\n").encode("utf-8"))
+    sys.stdout.buffer.write(("[OK] RC API target: " + RC_API_BASE + "\n").encode("utf-8"))
+    _game_hwnd = find_game_hwnd()
+    if _game_hwnd:
+        sys.stdout.buffer.write(("[OK] Game window HWND: " + str(_game_hwnd) + "\n").encode("utf-8"))
+    else:
+        sys.stdout.buffer.write(b"[WARN] Game window not found - input injection disabled until game launches\n")
 
     poller_thread = threading.Thread(target=poll_state, daemon=True)
     poller_thread.start()
@@ -304,13 +323,7 @@ def main():
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("[INFO] Shutting down...")
-        # Release all keys
-        with _input_lock:
-            for key in list(_pressed_keys):
-                pyautogui.keyUp(key)
-                _pressed_keys.remove(key)
-        print("[OK] All keys released. Bye!")
+        sys.stdout.buffer.write(b"[INFO] Shutting down...\n")
         sys.exit(0)
 
 if __name__ == "__main__":
