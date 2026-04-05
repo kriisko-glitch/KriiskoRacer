@@ -13,8 +13,36 @@ import sys
 
 # Server settings
 BRIDGE_PORT = 18080
-RC_API_BASE = "http://127.0.0.1:30031"
+RC_PORTS_TO_TRY = [30010, 30000, 30030, 30031]
+RC_API_BASE = "http://127.0.0.1:30010"  # updated by discover_rc_port()
+
+
+def discover_rc_port():
+    """Probe common RC API ports. Returns base URL of the first one that responds."""
+    global RC_API_BASE
+    for port in RC_PORTS_TO_TRY:
+        try:
+            r = requests.get(f"http://127.0.0.1:{port}/remote/info", timeout=1.0)
+            if r.status_code == 200 and "HttpRoutes" in r.text:
+                RC_API_BASE = f"http://127.0.0.1:{port}"
+                print(f"[BRIDGE] RC API found on port {port}")
+                return RC_API_BASE
+        except Exception:
+            pass
+    print("[BRIDGE] WARNING: RC API not found on any known port. State will be zeroed.")
+    return RC_API_BASE
 GAME_MODE_PATH = "/Game/VehicleTemplate/Maps/Lvl_VehicleBasic.Lvl_VehicleBasic:PersistentLevel.BP_RacerGameMode_C_0"
+# Fallback paths if custom game mode not available
+FALLBACK_GAME_MODE_PATH = "/Game/VehicleTemplate/Maps/Lvl_VehicleBasic.Lvl_VehicleBasic:PersistentLevel.BP_VehicleAdvGameMode_C_0"
+PAWN_PATHS = [
+    "/Game/VehicleTemplate/Maps/Lvl_VehicleBasic.Lvl_VehicleBasic:PersistentLevel.BP_VehicleAdvOffroadCar_C_0",
+    "/Game/VehicleTemplate/Maps/Lvl_VehicleBasic.Lvl_VehicleBasic:PersistentLevel.BP_VehicleAdvPawnBase_C_0",
+    "/Game/VehicleTemplate/Maps/Lvl_VehicleBasic.Lvl_VehicleBasic:PersistentLevel.BP_VehicleAdvSportsCar_C_0",
+]
+
+_last_position = {"x": 0.0, "y": 0.0, "z": 0.0}
+_last_position_time = 0.0
+_custom_gm_available = None  # None=untested, True/False
 
 # PyAutoGUI settings
 pyautogui.FAILSAFE = False
@@ -63,66 +91,124 @@ def get_pawn_path():
         pass
     return None
 
+def _rc_prop(obj_path, prop_name, timeout=0.2):
+    """Read one property via RC API. Returns value or None."""
+    try:
+        r = requests.post(
+            f"{RC_API_BASE}/remote/object/property",
+            json={"objectPath": obj_path, "access": "READ_ACCESS", "property": prop_name},
+            timeout=timeout,
+        )
+        if r.status_code == 200:
+            return r.json().get(prop_name)
+    except Exception:
+        pass
+    return None
+
+
+def _rc_call(obj_path, fn_name, timeout=0.2):
+    """Call a function via RC API. Returns result dict or None."""
+    try:
+        r = requests.put(
+            f"{RC_API_BASE}/remote/object/call",
+            json={"objectPath": obj_path, "functionName": fn_name},
+            timeout=timeout,
+        )
+        if r.status_code == 200:
+            return r.json()
+    except Exception:
+        pass
+    return None
+
+
+def _get_pawn_location_and_rotation():
+    """Try known pawn paths to get actor location + rotation. Returns (pos, yaw) or (None, None)."""
+    global _pawn_path
+    paths_to_try = ([_pawn_path] if _pawn_path else []) + PAWN_PATHS
+    for path in paths_to_try:
+        if not path:
+            continue
+        loc = _rc_call(path, "K2_GetActorLocation")
+        if loc and "ReturnValue" in loc:
+            _pawn_path = path
+            rv = loc["ReturnValue"]
+            pos = {"x": rv.get("X", 0.0), "y": rv.get("Y", 0.0), "z": rv.get("Z", 0.0)}
+            rot_result = _rc_call(path, "K2_GetActorRotation")
+            yaw = 0.0
+            if rot_result and "ReturnValue" in rot_result:
+                yaw = rot_result["ReturnValue"].get("Yaw", 0.0)
+            return pos, yaw
+    return None, None
+
+
 def poll_state():
-    global _game_state
+    global _game_state, _custom_gm_available, _last_position, _last_position_time
     while True:
         try:
             new_state = {}
-            
-            # Read properties from GameMode
-            props = [
-                ("CurrentSpeed_KMH", "speed_kmh"),
-                ("SteeringAngle", "steering_angle"),
-                ("LapTime", "lap_time_s"),
-                ("BestLapTime", "best_lap_s"),
-                ("LapNumber", "lap_number"),
-                ("bAtStartLine", "at_start_line"),
-                ("bWallHit", "wall_hit")
-            ]
-            
-            url = f"{RC_API_BASE}/remote/object/property"
-            for prop_name, state_key in props:
-                payload = {
-                    "objectPath": GAME_MODE_PATH,
-                    "access": "READ_ACCESS",
-                    "property": prop_name
-                }
-                response = requests.post(url, json=payload, timeout=0.2)
-                if response.status_code == 200:
-                    data = response.json()
-                    new_state[state_key] = data.get(prop_name, 0.0)
-                else:
-                    raise Exception(f"Failed to read {prop_name}")
 
-            # Read position from Pawn
-            pawn_path = get_pawn_path()
-            if pawn_path:
-                url_call = f"{RC_API_BASE}/remote/object/call"
-                payload_pos = {
-                    "objectPath": pawn_path,
-                    "functionName": "K2_GetActorLocation",
-                    "generateTransaction": False
-                }
-                response_pos = requests.post(url_call, json=payload_pos, timeout=0.2)
-                if response_pos.status_code == 200:
-                    pos_data = response_pos.json().get("ReturnValue", {})
-                    new_state["position"] = {
-                        "x": pos_data.get("X", 0.0),
-                        "y": pos_data.get("Y", 0.0),
-                        "z": pos_data.get("Z", 0.0)
-                    }
+            # --- Try custom game mode first ---
+            if _custom_gm_available is not False:
+                spd = _rc_prop(GAME_MODE_PATH, "CurrentSpeed_KMH")
+                if spd is not None:
+                    _custom_gm_available = True
+                    new_state["speed_kmh"] = float(spd)
+                    for rc_prop, sk in [
+                        ("SteeringAngle", "steering_angle"),
+                        ("LapTime", "lap_time_s"),
+                        ("BestLapTime", "best_lap_s"),
+                        ("LapNumber", "lap_number"),
+                        ("bAtStartLine", "at_start_line"),
+                        ("bWallHit", "wall_hit"),
+                    ]:
+                        v = _rc_prop(GAME_MODE_PATH, rc_prop)
+                        if v is not None:
+                            new_state[sk] = v
                 else:
-                    # Fallback to 0,0,0 if call fails
-                    new_state["position"] = {"x": 0.0, "y": 0.0, "z": 0.0}
+                    if _custom_gm_available is True:
+                        print("[BRIDGE] Custom game mode gone - switching to fallback reads")
+                    _custom_gm_available = False
+
+            # --- Fallback: derive speed + steering from position/rotation delta ---
+            if not new_state.get("speed_kmh"):
+                pos, yaw = _get_pawn_location_and_rotation()
+                if pos:
+                    now = time.time()
+                    dt = now - _last_position_time
+                    if dt > 0 and _last_position_time > 0:
+                        dx = pos["x"] - _last_position["x"]
+                        dy = pos["y"] - _last_position["y"]
+                        dist_cm = (dx**2 + dy**2) ** 0.5
+                        speed_cms = dist_cm / dt
+                        new_state["speed_kmh"] = speed_cms * 0.036  # cm/s -> km/h
+                        # Derive steering from yaw change (degrees/sec)
+                        if "steering_angle" not in new_state:
+                            new_state["steering_angle"] = yaw
+                        # Heuristic wall hit: W pressed but speed near zero and was moving
+                        last_spd = _game_state.get("speed_kmh", 0.0)
+                        if last_spd > 15 and new_state["speed_kmh"] < 2.0:
+                            new_state["wall_hit"] = True
+                    _last_position = pos
+                    _last_position_time = now
+                    new_state["position"] = pos
+
+            # --- Always try to get position if not already set ---
+            if "position" not in new_state:
+                pos, yaw = _get_pawn_location_and_rotation()
+                if pos:
+                    new_state["position"] = pos
+                    if "steering_angle" not in new_state:
+                        new_state["steering_angle"] = yaw
+
+            if new_state:
+                with _state_lock:
+                    _game_state.update(new_state)
             else:
-                new_state["position"] = {"x": 0.0, "y": 0.0, "z": 0.0}
+                print("[BRIDGE] RC API unavailable - using last known state")
 
-            with _state_lock:
-                _game_state.update(new_state)
+        except Exception as e:
+            print(f"[BRIDGE] poll error: {e}")
 
-        except Exception:
-            print("[BRIDGE] RC API unavailable - using last known state")
-        
         time.sleep(0.2)
 
 def apply_input(data):
@@ -196,6 +282,7 @@ class BridgeHandler(BaseHTTPRequestHandler):
             self.end_headers()
 
 def main():
+    discover_rc_port()
     print("[OK] Starting bridge on port " + str(BRIDGE_PORT))
     print("[OK] RC API target: " + RC_API_BASE)
 

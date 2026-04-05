@@ -17,8 +17,9 @@
 - **Packaged output**: `D:\Games\KriiskoRacer\Packaged\Windows\`
 
 ## UE5 RC API
-- **Port**: 30031
-- **Base URL**: `http://127.0.0.1:30031`
+- **Port**: 30010 (actual RC HTTP API — confirmed)
+- **Web Interface**: Port 30031 (WebInterfaceHttpServerPort)
+- **Base URL**: `http://127.0.0.1:30010`
 
 ## HTTP Debug Bridge (game state API)
 - **State GET**: `http://127.0.0.1:18080/state`
