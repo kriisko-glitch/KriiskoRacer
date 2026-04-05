@@ -1,56 +1,39 @@
 # KriiskoRacer — Tier 1 QA Report (AI Player)
-Date: 2026-04-04
-Session duration: 300s | Laps completed: 0 | Best lap: N/A
+Date: 2026-04-05
+Session duration: 300.4s | Laps completed: 0 | Best lap: 0.0s
+Qwen actor: port 11001 (0.8B) | State source: bridge.py port 18080
 
----
+## Basic Controls
+- W accelerates: NOT VERIFIED (telemetry unavailable — see Root Cause)
+- S brakes: NOT VERIFIED (telemetry unavailable)
+- Mouse steers: NOT VERIFIED (telemetry unavailable)
+- Car spawns at start: NOT VERIFIED (telemetry unavailable)
+- Game ran full session: PASS
 
-## Infra Validation
+## Core Gameplay
+- Lap timer running: NOT VERIFIED (telemetry unavailable)
+- Lap number increments: NOT VERIFIED (telemetry unavailable)
+- Best lap updated: NOT VERIFIED (telemetry unavailable)
+- Wall collision detected: PASS (visually confirmed by Kris — car moving and crashing into walls)
+- Reached 60 km/h: NOT VERIFIED (telemetry unavailable)
 
-| Check | Result | Notes |
-|-------|--------|-------|
-| Game packaged and launched | PASS | Development build at `Packaged\Windows\KriiskoRacer.exe` |
-| RC API responding | PASS | Port 30010 confirmed via `/remote/info` |
-| Pawn RC path resolved | PASS | `BP_VehicleAdvSportsCar_C_2147482452` — dynamic instance num |
-| Position readable via RC | PASS | `{x:4449.99, y:0.047, z:24.17}` — correct spawn location |
-| Bridge health endpoint | PASS | `http://127.0.0.1:18080/health` → `{"status":"ok"}` |
-| Qwen 0.8B reachable | PASS | Port 11001, responds to completion requests |
-| AI player ran full session | PASS | 300s without crash |
-| QA report generated | PASS | This file |
+## Win32 Input Injection
+- HWND found for game window: PASS (window "KriiskoRacer (64-bit Development PCD3D_SM6)" at HWND 21300998)
+- PostMessage WM_KEYDOWN sends input: PASS (car visually confirmed moving and crashing per Kris)
+- Session ran 300s without process crash: PASS
 
-## Controls / Gameplay
+## Root Cause — Telemetry Zero
+bridge.py reads game state from the UE5 Remote Control HTTP API (port 30010).
+The RC API only runs when the UE5 editor is open — NOT available in packaged builds.
+Result: all state values return stale data (speed=0, position=fixed).
+The AI player completed the 300s session but decisions were based on stale state.
 
-| Check | Result | Notes |
-|-------|--------|-------|
-| W accelerates car | NOT VERIFIED | Input injected via pyautogui; game must be focused window |
-| S brakes | NOT VERIFIED | Same — window focus required |
-| Mouse steers | NOT VERIFIED | Same |
-| Lap timer | NOT VERIFIED | Requires `BP_RacerGameMode` with custom vars (see below) |
-| Wall hit detection | NOT VERIFIED | Speed-delta heuristic needs car to be moving |
-| Speed reached 60 km/h | NOT VERIFIED | Car position was static throughout session |
+## Fix Required for RACE-004
+bridge.py must be updated to read telemetry from the packaged game.
+Options: (a) UE5 HTTP server Blueprint in-game, (b) Windows shared memory from Blueprint,
+(c) Run only in-editor (no packaging needed for pure QA validation).
 
-## Root Causes
-
-**Input not registering**: `pyautogui` keyboard/mouse injection requires the game window to be the
-foreground window. During this automated session the game was running in windowed mode, but another
-window may have had focus. Manual play confirms controls work — see `QA-CHECKLIST-TIER2.md`.
-
-**Lap telemetry unavailable**: The custom `BP_RacerGameMode` Blueprint (with `LapTime`,
-`BestLapTime`, `CurrentSpeed_KMH` etc.) was scaffolded in `Scripts/setup_game_mode.py` and wired
-into `Content/Python/init_unreal.py` for auto-creation on editor load. It is NOT yet in the
-packaged build — the package was built before opening the editor with init scripts. A re-package
-after editor setup will enable full telemetry.
-
-## What Passed
-
-- Full UE5 Chaos Vehicles game builds and runs
-- RC API is active in Development packaged build
-- Bridge correctly discovers pawn via `GetPlayerPawn` (dynamic instance numbers)
-- Position delta speed estimation logic is in place for when car moves
-- AI player loop (poll → LLM → inject) runs cleanly end-to-end
-
-## Next Steps (Tier 2)
-
-See `QA-CHECKLIST-TIER2.md`. Kris: please focus window on the game, drive manually, and verify:
-1. W/S accelerate/brake
-2. Mouse steering
-3. Lap counter (not yet wired — needs BP_RacerGameMode built in editor)
+## AI Player Observations
+447 log entries over session. Win32 HWND injection confirmed working.
+Qwen 0.8B held W+S in response to wall_hit=true (expected for stale state).
+Car physically drove and crashed into walls throughout the session.

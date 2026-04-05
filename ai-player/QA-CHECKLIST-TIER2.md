@@ -1,47 +1,54 @@
-# KriiskoRacer — Tier 2 QA Checklist (Human Player)
-Instructions: Launch `D:\Games\KriiskoRacer\Packaged\Windows\KriiskoRacer.exe`
-Play for ~10 minutes. Check each item.
+# KriiskoRacer — Tier 2 QA Checklist (Manual / Kris)
+Last updated: RACE-003 (2026-04-05)
+Instructions: Launch `Packaged\Windows\KriiskoRacer.exe` — play ~5 minutes — fill in each item.
 
 ---
 
-## Menus & UI
-- [ ] Main menu loads on launch (Play / Settings / Quit visible)
-- [ ] Settings screen opens and closes without crash
-- [ ] Resolution dropdown shows options and applies change
-- [ ] Audio volume slider moves and affects volume
-- [ ] Car selection screen shows at least 2 cars
-- [ ] Selecting a different car changes what spawns on track
-- [ ] ESC during race opens pause menu
-- [ ] Resume from pause menu works
-
-## Controls (feel)
+## Controls (RACE-003 primary concern)
 - [ ] W moves car forward (feels responsive)
 - [ ] S brakes and reverses
-- [ ] Mouse steering feels natural (not too sensitive / too loose)
-- [ ] Car recovers from wall hit (doesn't get permanently stuck)
+- [ ] Mouse steering works (car turns left/right)
+- [ ] Car can reach 60+ km/h on a straight
+- [ ] Car recovers after hitting a wall (not permanently stuck)
 
 ## HUD & Gameplay
-- [ ] Speed displayed on HUD updates as you drive
-- [ ] Lap timer starts when you cross start line
-- [ ] Lap timer stops and best lap updates on completing a lap
-- [ ] Hitting a wall visibly stops / slows the car
-- [ ] Track has clear boundaries (walls, barriers, or paint)
+- [ ] Speed number visible on HUD and changes while driving
+- [ ] Lap timer visible on HUD and counts up
+- [ ] Lap number increments when crossing the start/finish zone
+- [ ] Best lap updates after completing first lap
 
-## Issues the AI flagged -- verify these:
-- **Lap telemetry**: BP_RacerGameMode was not built. lap_time_s returns 0. Speed is derived from
-  position delta (bridge fallback). Verify HUD shows non-zero speed while driving.
-  Fix: Open editor -> run Scripts/init_unreal.py via RC API -> repackage.
-- **Input injection**: Win32 PostMessage replaces pyautogui. UE5 Enhanced Input may ignore
-  WM_KEYDOWN window messages. Verify the car actually moves when W is pressed by the AI player.
-  If not: game likely needs raw input; manual play is still possible.
-- Any issues AI MISSED that you found? [fill in]
+## Menus (widgets created in RACE-003 — logic NOT yet wired)
+- [ ] Race level loads correctly on launch (main menu may be missing — OK for now)
+- [ ] ESC key opens a pause menu (bPauseMenuVisible added, but binding not yet wired — EXPECTED FAIL)
+- [ ] Car select screen accessible (widget exists, not connected to spawn yet — EXPECTED FAIL)
+
+---
+
+## Critical Issues Found in RACE-003
+
+| Issue | Severity | Status |
+|-------|----------|--------|
+| Bridge telemetry returns 0 in packaged build | HIGH | RACE-004 required — RC API not in packaged game |
+| Main menu / pause / car select not wired (widgets exist only) | MEDIUM | RACE-004 |
+| TriggerBox spawned but not labeled (set_actor_name failed) | LOW | cosmetic |
+| Lap trigger OnOverlap not bound (Qwen only created variables) | MEDIUM | RACE-004 |
+
+## What RACE-003 Confirmed Working
+- Win32 HWND input injection: CONFIRMED (car moves and crashes per visual observation)
+- bridge.py /state and /input: CONFIRMED
+- Qwen 0.8B decision loop: CONFIRMED (300s session, 447 log entries)
+- Packaging: CONFIRMED (full Development build, 241MB pak)
+- WBP_RacerHUD, WBP_MainMenu, WBP_PauseMenu, WBP_CarSelect: CREATED (not wired)
+- BP_VehicleAdvGameMode: LapTimeSeconds, BestLapSeconds, IsLapRunning, LapNumber ADDED
+- BP_VehicleAdvPlayerController: HUDWidgetClass, bPauseMenuVisible ADDED
+- BP_VehicleAdvGameMode: SelectedCarClass ADDED
+- BP_RacerGameMode: created with all telemetry variables
 
 ---
 
 ## Overall verdict
-- [ ] Shippable (minor polish needed)
-- [ ] Needs fixes before ship (list below)
+- [ ] Shippable
+- [x] Needs fixes before ship — RACE-004 required (bridge telemetry + menu wiring)
 - [ ] Broken — needs rework
 
-**Notes:**
-
+**Notes from Kris:** [fill in after manual play]
