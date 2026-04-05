@@ -35,6 +35,10 @@ GAME_MODE_PATH = "/Game/VehicleTemplate/Maps/Lvl_VehicleBasic.Lvl_VehicleBasic:P
 # Fallback paths if custom game mode not available
 FALLBACK_GAME_MODE_PATH = "/Game/VehicleTemplate/Maps/Lvl_VehicleBasic.Lvl_VehicleBasic:PersistentLevel.BP_VehicleAdvGameMode_C_0"
 PAWN_PATHS = [
+    # Dynamic instance (discovered 2026-04-04 session) — packaged games use non-zero instance numbers
+    "/Game/VehicleTemplate/Maps/Lvl_VehicleBasic.Lvl_VehicleBasic:PersistentLevel.BP_VehicleAdvSportsCar_C_2147482452",
+    "/Game/VehicleTemplate/Maps/Lvl_VehicleBasic.Lvl_VehicleBasic:PersistentLevel.BP_VehicleAdvOffroadCar_C_2147482452",
+    # Legacy static paths (editor-only)
     "/Game/VehicleTemplate/Maps/Lvl_VehicleBasic.Lvl_VehicleBasic:PersistentLevel.BP_VehicleAdvOffroadCar_C_0",
     "/Game/VehicleTemplate/Maps/Lvl_VehicleBasic.Lvl_VehicleBasic:PersistentLevel.BP_VehicleAdvPawnBase_C_0",
     "/Game/VehicleTemplate/Maps/Lvl_VehicleBasic.Lvl_VehicleBasic:PersistentLevel.BP_VehicleAdvSportsCar_C_0",
@@ -77,16 +81,20 @@ def get_pawn_path():
             "objectPath": "/Script/Engine.Default__GameplayStatics",
             "functionName": "GetPlayerPawn",
             "parameters": {
-                "WorldContextObject": GAME_MODE_PATH,
+                "WorldContextObject": "/Game/VehicleTemplate/Maps/Lvl_VehicleBasic",
                 "PlayerIndex": 0
             },
             "generateTransaction": False
         }
-        response = requests.post(url, json=payload, timeout=0.5)
+        # RC API requires PUT for function calls (not POST)
+        response = requests.put(url, json=payload, timeout=0.5)
         if response.status_code == 200:
             data = response.json()
-            _pawn_path = data.get("ReturnValue")
-            return _pawn_path
+            path = data.get("ReturnValue")
+            if path and "PersistentLevel" in path:
+                _pawn_path = path
+                print(f"[BRIDGE] Found pawn via GetPlayerPawn: {path}")
+                return _pawn_path
     except Exception:
         pass
     return None
@@ -124,6 +132,9 @@ def _rc_call(obj_path, fn_name, timeout=0.2):
 def _get_pawn_location_and_rotation():
     """Try known pawn paths to get actor location + rotation. Returns (pos, yaw) or (None, None)."""
     global _pawn_path
+    # Try GetPlayerPawn first if no path cached
+    if not _pawn_path:
+        get_pawn_path()
     paths_to_try = ([_pawn_path] if _pawn_path else []) + PAWN_PATHS
     for path in paths_to_try:
         if not path:
