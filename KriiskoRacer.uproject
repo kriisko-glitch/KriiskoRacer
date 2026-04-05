@@ -3,6 +3,13 @@
 	"EngineAssociation": "5.6",
 	"Category": "Games",
 	"Description": "KriiskoRacer — single-player lap racing game",
+	"Modules": [
+		{
+			"Name": "KriiskoRacer",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		}
+	],
 	"Plugins": [
 		{
 			"Name": "RawInput",
